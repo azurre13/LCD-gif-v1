@@ -4,53 +4,62 @@
 
 TFT_eSPI tft = TFT_eSPI();
 
-// Kita siapkan buffer untuk 1 BARIS FULL (240 pixel x 2 byte = 480 byte)
-// Ditambah dikit biar aman.
-#define ROW_SIZE 480 
-uint8_t buffer[ROW_SIZE]; 
+// SETTINGAN FINAL: 120 Pixel x 2 Byte = 240 Byte
+#define SMALL_ROW_BYTES 240 
+#define FULL_ROW_PIXELS 240
+
+uint8_t bufferIn[SMALL_ROW_BYTES];      
+uint16_t bufferOut[FULL_ROW_PIXELS];    
 
 void setup() {
-  // Speed Serial USB CDC itu kencang (abaikan angka 115200)
-  Serial.begin(115200);
-  Serial.setTimeout(500); // Timeout biar gak hang selamanya
+  // GANTI 115200 ke 921600
+  Serial.begin(921600); 
+  Serial.setTimeout(50);
   
   tft.init();
   tft.setRotation(0);
   tft.fillScreen(TFT_BLACK);
-  tft.setSwapBytes(false); // Sesuai settingan final Mas
+  
+  // KITA MATIKAN SWAP BYTES DI STM32
+  // Biar Python yang ngurus urutan warnanya.
+  tft.setSwapBytes(false); 
   
   tft.setTextColor(TFT_GREEN, TFT_BLACK);
-  tft.println("MODE: KONTAINER");
+  tft.setTextSize(2);
+  tft.println("MODE: POLOS 120p");
 }
 
 void loop() {
-  // Cek Header 'S'
-  if (Serial.available() > 0) {
-    char cmd = Serial.read();
-    
-    if (cmd == 'S') {
+  // Tunggu Header 'S'
+  if (Serial.available()) {
+    if (Serial.read() == 'S') { 
+      
       tft.setAddrWindow(0, 0, 240, 240);
       
-      // Loop untuk 240 Baris (1 Gambar)
-      for (int i = 0; i < 240; i++) {
+      // Loop 120 Baris
+      for (int y = 0; y < 120; y++) {
         
-        // 1. TERIMA DATA (Block Read)
-        // Kita paksa STM32 nunggu sampai 480 byte terkumpul.
-        // Ini kuncinya biar gak semut.
-        int count = Serial.readBytes((char*)buffer, ROW_SIZE);
-        
-        // 2. GAMBAR
-        if (count == ROW_SIZE) {
-            tft.pushColors((uint16_t*)buffer, 240);
+        // BACA 240 BYTE (Block Read)
+        // Tanpa kode-kodean 0xFE. Langsung baca aja.
+        if (Serial.readBytes((char*)bufferIn, SMALL_ROW_BYTES) == SMALL_ROW_BYTES) {
+          
+          // ZOOM & FIX WARNA
+          for(int i = 0; i < 120; i++) {
+             // Ambil warna (Little Endian)
+             // Python akan kirim Low Byte dulu, baru High Byte
+             uint16_t color = (bufferIn[i*2+1] << 8) | bufferIn[i*2];
+             
+             // Zoom: Masukkan ke buffer besar
+             bufferOut[i*2]   = color;
+             bufferOut[i*2+1] = color;
+          }
+          
+          // GAMBAR 2 KALI (Zoom Vertikal)
+          tft.pushColors(bufferOut, FULL_ROW_PIXELS); 
+          tft.pushColors(bufferOut, FULL_ROW_PIXELS); 
         }
-        
-        // 3. KIRIM SINYAL (ACK) PER BARIS
-        // Kita kirim 1 byte konfirmasi biar PC kirim baris berikutnya.
-        // Serial.write('K'); <--- INI KITA HAPUS BIAR NGEBUT (Blind Fire per Row)
       }
-      
-      // Kita cuma kirim konfirmasi 'K' SETELAH 1 GAMBAR SELESAI
-      // Biar PC tau kapan kirim frame selanjutnya.
+      // Kirim Konfirmasi Selesai Frame
       Serial.write('K'); 
     }
   }
